@@ -1,0 +1,1086 @@
+\documentclass[10pt,aspectratio=169]{beamer}
+
+% Theme setup
+\usetheme{metropolis}
+\usecolortheme{default}
+
+% Additional packages
+\usepackage{booktabs}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\usepackage{xcolor}
+
+% ---------- Code listings  ----------
+\usepackage{listings}
+\usepackage[scaled=0.86]{inconsolata} % readable mono font
+
+% Colors for code
+\definecolor{codebg}{RGB}{247,248,250}
+\definecolor{codekw}{RGB}{0,50,160}
+\definecolor{codecm}{RGB}{90,90,90}
+\definecolor{codestr}{RGB}{163,21,21}
+
+% Minimal pseudo-language for the translation layer
+\lstdefinelanguage{TL}{
+  morekeywords={trait,fn,type,return,if,else,true,false,Status,Bytes,Bool},
+  sensitive=true,
+  morecomment=[l]{\#},
+  morestring=[b]"
+}
+
+% House style
+\lstdefinestyle{tlcode}{
+  language=TL,
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\bfseries\color{codekw},
+  commentstyle=\itshape\color{codecm},
+  stringstyle=\color{codestr},
+  frame=single,
+  rulecolor=\color{black},
+  framerule=0.2pt,
+  breaklines=true,
+  breakatwhitespace=false,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  xleftmargin=1.2em,
+  framexleftmargin=1.2em,
+  aboveskip=0.6em,
+  belowskip=0.5em
+}
+\lstset{style=tlcode}
+% --- End listings setup ---% 
+
+
+
+
+\hypersetup{colorlinks=true, urlcolor=blue}
+% Small banner used to remind the audience of the talk's focus
+\newcommand{\talkfocus}{%
+  \vspace{-0.4em}%
+  {\setlength{\fboxsep}{4pt}\colorbox{yellow!20}{\footnotesize\textbf{Deployment focus:} inference-engine integration and real-time constraints}}%
+  \vspace{0.6em}%
+}
+
+
+
+% Define colors
+\definecolor{placeholder}{RGB}{200,200,200}
+
+% Keep the original title structure but update authors
+\title{ Experiences Deploying a Hybrid PVFinder Algorithm for Primary Vertex Reconstruction in LHCb’s GPU-Resident HLT1}
+\subtitle{Fast Machine Learning for Science Conference 2025}
+\author{\textbf{Mohamed Elashri}$^{1*}$, Simon Akar$^2$, Conor Henderson$^1$, Michael David Sokoloff$^1$ \\[0.3cm]
+        {\small $^1$University of Cincinnati (US)} \\
+        {\small $^2$LPCA - Universit\'e Clermont Auvergne (FR)} \\
+        {\small $^*$Corresponding author}}
+\date{\textbf{September 5, 2025}}
+
+\begin{document}
+
+% Title slide
+\begin{frame}
+  \titlepage
+  
+  % Add some space and position content at bottom
+  \vspace{-2.0cm}
+  
+\begin{columns}[b]
+  \begin{column}{0.55\textwidth}
+    \raggedright
+    {\footnotesize \textit{This work is supported by IRIS-HEP under NSF Cooperative Agreement \textbf{PHY-2323298}}} \\[0.2cm]
+  \end{column}
+  
+  \begin{column}{0.45\textwidth}
+    \raggedleft
+    \includegraphics[height=0.9cm]{figures/logos/cern-logo.png} \,
+    \includegraphics[height=0.9cm]{figures/logos/uc-logo.png} \,
+    \includegraphics[height=0.9cm]{figures/logos/lhcb-logo.jpg} \,
+    \includegraphics[height=0.9cm]{figures/logos/iris-hep-logo.png}
+  \end{column}
+\end{columns}  
+  \vspace{0.3cm}
+\end{frame}
+
+%======================================================================
+
+% NEW: Scope slide 
+\begin{frame}{What This Talk Is (and Is Not)}
+\talkfocus
+\begin{columns}[T]
+\begin{column}{0.53\textwidth}
+\textbf{This talk is about:}
+\begin{itemize}
+  \item Making a hybrid DNN run inside LHCb's Trigger under hard real-time budgets
+  \item Throughput impact and how to reach deployment-grade performance
+\end{itemize}
+\end{column}
+\begin{column}{0.43\textwidth}
+\textbf{This talk is not about:}
+\begin{itemize}
+  \item Architecture search or training details of PVFinder
+  \item Losses, hyperparameters, or physics tuning of the model
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+% 1. PVFinder Overview
+\begin{frame}{PVFinder Overview}
+\begin{columns}[T]
+\begin{column}{0.6\textwidth}
+\textbf{Problem:} Real-time primary vertex reconstruction at LHCb
+\begin{itemize}
+  \item Run 3: 5x luminosity increase $\rightarrow$ 5.6 PVs/event
+  \item Hardware trigger removed $\rightarrow$ pure software trigger
+  \item Need fast, accurate PV finding for 30 MHz data rate
+\end{itemize}
+
+\vspace{0.5em}
+\textbf{Solution:} Hybrid deep learning approach
+\begin{itemize}
+  \item \textbf{Input:} Track parameters (9 features/track)
+  \item \textbf{Output:} PV positions along z-axis
+  \item \textbf{Method:} \textbf{FC} layers + \textbf{CNN} for pattern recognition + heuristic algorithm to extract pv positions from histogram output. 
+\end{itemize}
+\end{column}
+
+\begin{column}{0.35\textwidth}
+\begin{center}
+\begin{tikzpicture}[scale=1.5]
+% Draw detector schematic
+\draw[thick] (-1,0) -- (1,0);
+\draw[thick, blue] (-0.8,-0.3) -- (0.8,0.3);
+\draw[thick, red] (-0.6,-0.2) -- (0.6,0.4);
+\draw[thick, green] (-0.7,0.1) -- (0.7,-0.2);
+
+% PV markers
+\fill[red] (-0.2,0) circle (2pt);
+\fill[red] (0.3,0) circle (2pt);
+\fill[red] (0.7,0) circle (2pt);
+
+\node[below] at (0,-0.5) {Detector};
+\node[right] at (1.2,0) {z-axis};
+\end{tikzpicture}
+\end{center}
+
+\vspace{1em}
+\end{column}
+\end{columns}
+\end{frame}
+
+% 2. Architecture
+\begin{frame}{Architecture}
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners, minimum height=1cm, align=center},
+  arrow/.style={->, thick, >=stealth}
+]
+% Input
+\node[box, fill=green!20, minimum width=2.5cm] (input) at (0,0) {Track\\Parameters\\(9 features)};
+
+% FC Stage
+\node[box, fill=blue!20, minimum width=2.5cm] (fc) at (4,0) {Fully Connected\\Network\\(6 layers)};
+
+% CNN Stage  
+\node[box, fill=orange!20, minimum width=2.5cm] (cnn) at (8,0) {UNet\\CNN\\(5 layers)};
+
+% Output
+\node[box, fill=purple!20, minimum width=2.5cm] (output) at (12,0) {PV Histogram\\(100 bins)};
+
+% Arrows
+\draw[arrow] (input) -- (fc);
+\draw[arrow] (fc) -- (cnn);
+\draw[arrow] (cnn) -- (output);
+
+% Labels
+\node[above] at (2,0.8) {\small Tracks-to-$KDE_{like}$};
+\node[above] at (6,0.8) {\small $KDE_{like}$-to-Histogram};
+\node[above] at (10,0.8) {\small Peak Finding};
+
+% Implementation details
+\node[below] at (4,-1) {\small Native CUDA};
+\node[below] at (8,-1) {\small cuDNN};
+\end{tikzpicture}
+\end{center}
+
+\vspace{0.5em}
+\textbf{Key Innovation:} End-to-end learning from tracks to vertex histograms
+\begin{itemize}
+  \item \textbf{Spatial slicing:} 4000 bins $\rightarrow$ 40 intervals of 100 bins
+  \item \textbf{Better performance:} Higher efficiency, lower false positive rate
+\end{itemize}
+\end{frame}
+
+% 3. Physics Performance
+\begin{frame}{Physics Performance}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\textbf{Performance }
+
+\begin{center}
+\fbox{
+\begin{minipage}{1.05\textwidth}
+\centering
+\includegraphics[width=7cm]{figures/eff.png}
+\end{minipage}
+}
+\end{center}
+
+\vspace{0.5em}
+\begin{center}
+\textit{\small Magenta configuration (FP32 64-channel) selected for inference deployment}
+\end{center}
+\end{column}
+
+\begin{column}{0.45\textwidth}
+\textbf{Key Results:}
+\begin{itemize}
+  \item \textbf{Efficiency:} >97\% at low FP rates
+  \item \textbf{False Positives:} 0.03/event (0.6\%/PV)
+  \item \textbf{FP16 compatibility:} Minimal performance loss
+\end{itemize}
+
+\vspace{1em}
+\textbf{Advantages over heuristic methods:}
+\begin{itemize}
+  \item Better separation of nearby vertices
+  \item Robust against varying pile-up conditions
+\end{itemize}
+
+\vspace{0.5em}
+\textbf{ATLAS Adaptation:}
+
+\begin{itemize}
+    \item Adapted with good performance
+\item \href{https://indico.cern.ch/event/1297159/contributions/5729223/attachments/2789566/4864356/IML_WORKSHOP_2024.pdf}{\textcolor{blue}{More information}}
+\end{itemize}
+
+
+\end{column}
+\end{columns}
+\end{frame}
+
+% 4. Allen Trigger Framework
+\begin{frame}{Allen Trigger Framework}
+\begin{columns}[T]
+\begin{column}{0.6\textwidth}
+\textbf{Real-time constraints:}
+\begin{itemize}
+  \item \textbf{Throughput:} 30 MHz $\rightarrow$ $~ O(2)$ kHz (HLT1)
+  \item \textbf{Average Execution Time:} <400 $\mu$s per event budget
+  \item \textbf{GPU:} NVIDIA A5000 in production
+\end{itemize}
+
+\vspace{0.5em}
+\textbf{Architecture requirements:}
+\begin{itemize}
+  \item Structure-of-Arrays (SoA) data layout
+  \item Manual memory pool management
+  \item Stream-based execution model
+  \item Predictable, deterministic performance
+\end{itemize}
+\end{column}
+
+\begin{column}{0.35\textwidth}
+\begin{center}
+\begin{tikzpicture}[scale=0.7]
+% GPU schematic
+\draw[thick, fill=gray!20] (0,0) rectangle (3,4);
+\node[rotate=90] at (-0.3,2) {\small GPU};
+
+% Memory pools
+\draw[fill=blue!20] (0.2,0.2) rectangle (2.8,1);
+\node at (1.5,0.6) {\tiny Memory Pools};
+
+% Algorithms
+\draw[fill=green!20] (0.2,1.2) rectangle (2.8,2);
+\node at (1.5,1.6) {\tiny VELO Tracking};
+
+\draw[fill=orange!20] (0.2,2.2) rectangle (2.8,3);
+\node at (1.5,2.6) {\tiny PVFinder};
+
+\draw[fill=purple!20] (0.2,3.2) rectangle (2.8,3.8);
+\node at (1.5,3.5) {\tiny Other Algorithms};
+
+% Stream
+\draw[->, thick] (3.5,2) -- (4.5,2);
+\node[right] at (4.6,2) {\small Stream};
+\end{tikzpicture}
+\end{center}
+
+\vspace{1em}
+\textbf{Challenge:} Integrate ML inference while maintaining Allen's constraints
+\end{column}
+\end{columns}
+\end{frame}
+
+% 5. Integration Constraints
+\begin{frame}{Integration Constraints}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Allen's rigid requirements:}
+\begin{itemize}
+  \item Fixed memory ownership
+  \item No dynamic allocation at runtime
+  \item One event = one GPU block 
+  \item No global synchronizations
+\end{itemize}
+
+\vspace{0.5em}
+\textbf{Why this matters:}
+\begin{itemize}
+  \item Any violation breaks HLT1 stability
+  \item Must respect existing data flow
+  \item Cannot disrupt other algorithms
+\end{itemize}
+\end{column}
+
+\begin{column}{0.48\textwidth}
+\textbf{Current environment constraints:}
+\begin{itemize}
+  \item \textbf{GPU hardware:} NVIDIA A5000 specifications
+  \item \textbf{Memory bandwidth:} Limited by current architecture
+  \item \textbf{Compute resources:} Shared with other algorithms
+\end{itemize}
+
+\vspace{0.5em}
+\begin{center}
+\begin{tikzpicture}[scale=0.6]
+% Resource constraint diagram
+\draw[fill=blue!20] (-0.4,0) rectangle (4.4,1);
+\node at (2,0.5) {\small Available Resources};
+
+\draw[fill=orange!20] (-0.4,1.2) rectangle (3.0,2.2);
+\node at (1.3,1.7) {\small Used by Allen};
+
+\draw[fill=green!20] (3.2,1.2) rectangle (4.3,2.2);
+\node at (3.75,1.7) {\small ML};
+
+% Arrow showing constraint
+\draw[<->, thick] (0,-0.3) -- (4,-0.3);
+\node[below] at (2,-0.5) {\tiny Fixed Budget};
+\end{tikzpicture}
+\end{center}
+\end{column}
+\end{columns}
+\end{frame}
+
+% 6. Implementation Challenge: Hybrid Model
+\begin{frame}{Hybrid Implementation Challenge}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\textbf{Two different worlds:}
+
+\vspace{0.5em}
+\textbf{FC Stage (Native CUDA):}
+\begin{itemize}
+  \item Hand-written matrix operations
+  \item Zero external dependencies
+  \item Native Allen SoA support
+  \item Direct memory pool integration
+\end{itemize}
+
+\vspace{0.5em}
+\textbf{CNN Stage (cuDNN):}
+\begin{itemize}
+  \item Industry-standard deep neural network library
+  \item Optimized convolution kernels
+  \item Requires NCHW tensor format
+  \item Different memory model
+\end{itemize}
+\end{column}
+
+\begin{column}{0.4\textwidth}
+\begin{center}
+\begin{tikzpicture}[scale=1.2]
+% Two worlds
+\draw[thick, fill=blue!10] (-1,1) rectangle (1,3.5);
+\node at (0,2.5) {\small Allen};
+\node at (0,2) {\tiny SoA};
+\node at (0,1.5) {\tiny Pools};
+
+\draw[thick, fill=orange!10] (-1,-1.2) rectangle (1,1);
+\node at (0,0.5) {\small cuDNN};
+\node at (0,0) {\tiny NCHW};
+\node at (0,-0.5) {\tiny Tensors};
+
+% Gap
+\draw[thick, red] (-1.2,1) -- (1.2,1);
+\node[right] at (1.3,1) {\color{red}\small Gap!};
+
+% Question mark
+\node at (3,1) {\Huge ?};
+\end{tikzpicture}
+\end{center}
+\end{column}
+\end{columns}
+
+\vspace{0.5em}
+\textbf{The Problem:} How to bridge these different approaches?
+\end{frame}
+
+% 7. Solution: Translation Layer
+\begin{frame}{Translation Layer Solution}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\textbf{Three-phase approach:}
+
+\vspace{0.5em}
+\textbf{1. Prepare:}
+\begin{itemize}
+  \item Create tensor views on Allen buffers
+  \item Pre-allocate workspace arena
+  \item Map batch intervals
+\end{itemize}
+
+\textbf{2. Execute:}
+\begin{itemize}
+  \item Run cuDNN on Allen stream
+  \item Preserve event-parallel semantics
+  \item No synchronization violations
+\end{itemize}
+
+\textbf{3. Extract:}
+\begin{itemize}
+  \item Map outputs back to Allen buffers
+  \item Minimal data movement
+  \item Recycle staging buffers
+\end{itemize}
+\end{column}
+
+\begin{column}{0.55\textwidth}
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners, minimum width=2.8cm, minimum height=0.8cm, align=center},
+  arrow/.style={->, thick, >=stealth}
+]
+% Allen top
+\node[box, fill=blue!15] (allen1) at (0,3) {Allen SoA\\Buffers};
+
+% Translation layer
+\node[box, fill=yellow!20] (trans) at (0,1.5) {Translation Layer};
+
+% cuDNN
+\node[box, fill=orange!15] (cudnn) at (0,0) {cuDNN\\Inference};
+
+% Allen bottom  
+\node[box, fill=blue!15] (allen2) at (0,-1.5) {Allen SoA\\Results};
+
+% Arrows
+\draw[arrow] (allen1) -- node[right] {\tiny Prepare} (trans);
+\draw[arrow] (trans) -- node[right] {\tiny Execute} (cudnn);
+\draw[arrow] (cudnn) -- node[right] {\tiny Extract} (allen2);
+
+% Side components
+\node[box, fill=gray!10, minimum width=1.5cm] (mem) at (-3,1.5) {Memory\\Bridge};
+\node[box, fill=gray!10, minimum width=1.5cm] (fmt) at (3,1.5) {Format\\Bridge};
+
+\draw[arrow, dashed] (trans) -- (mem);
+\draw[arrow, dashed] (trans) -- (fmt);
+\end{tikzpicture}
+\end{center}
+\end{column}
+\end{columns}
+\end{frame}
+
+% 8. Technical Implementation
+\begin{frame}{Technical Implementation}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Key innovations:}
+\begin{itemize}
+  \item \textbf{View-based mapping:} No deep copies
+  \item \textbf{Fused FC output:} Direct CNN layout
+  \item \textbf{Single staging buffer:} For rare padding cases
+  \item \textbf{Fixed workspace:} Pre-allocated, reused
+  \item \textbf{Stream isolation:} All ops on Allen stream
+\end{itemize}
+
+\vspace{0.5em}
+\textbf{Benefits:}
+\begin{itemize}
+  \item Isolates cuDNN from Allen codebase
+  \item Preserves deterministic memory model
+\end{itemize}
+\end{column}
+
+\begin{column}{0.48\textwidth}
+\textbf{Memory flow:}
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+% Memory regions
+\draw[fill=blue!20] (0,3) rectangle (4,3.5);
+\node at (2,3.25) {\small Allen Pool};
+
+\draw[fill=yellow!20] (0,2) rectangle (4,2.5);
+\node at (2,2.25) {\small Staging Buffer};
+
+\draw[fill=orange!20] (0,1) rectangle (4,1.5);
+\node at (2,1.25) {\small cuDNN Workspace};
+
+% Arrows showing data flow
+\draw[->, thick] (1,2.8) -- (1,2.6);
+\draw[->, thick] (3,2.8) -- (3,2.6);
+\draw[->, thick] (2,1.8) -- (2,1.6);
+
+% Labels
+\node[left, scale=0.7] at (0,3.25) {Input};
+\node[left, scale=0.7] at (0,2.25) {Convert};
+\node[left, scale=0.7] at (0,1.25) {Compute};
+\end{tikzpicture}
+\end{center}
+
+\textbf{Stream hygiene:}
+\begin{itemize}
+  \item All GPU work on Allen stream
+  \item No default stream leakage
+  \item Event-based synchronization only
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% 9. Complete Architecture
+\begin{frame}{Complete Architecture}
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners, minimum width=2.2cm, minimum height=0.7cm, align=center},
+  layer/.style={draw, rounded corners, minimum width=8cm, minimum height=1.2cm, align=center, dashed},
+  arrow/.style={->, thick, >=stealth}
+]
+
+% Allen layer
+\node[layer, fill=blue!10] (allen_layer) at (-0.5,3) {};
+\node at (-6.0,3) {\textbf{Traditional Layer}};
+\node[box, fill=blue!20] (velo) at (-3.0,3) {VELO\\Tracking};
+\node[box, fill=blue!20] (pvf_fc) at (-0.5,3) {PVFinder\\FC Stage};
+\node[box, fill=blue!20] (other) at (2.0,3) {Other\\Algorithms};
+
+% Translation layer
+\node[layer, fill=yellow!10] (trans_layer) at (-0.5,1.5) {};
+\node at (-6.0,1.5) {\textbf{Translation Layer}};
+\node[box, fill=yellow!20] (prepare) at (-3.0,1.5) {Prepare};
+\node[box, fill=yellow!20] (execute) at (-0.5,1.5) {Execute};
+\node[box, fill=yellow!20] (extract) at (2.0,1.5) {Extract};
+
+% cuDNN layer
+\node[layer, fill=orange!10] (cudnn_layer) at (-0.5,0) {};
+\node at (-6.0,0) {\textbf{cuDNN Layer}};
+\node[box, fill=orange!20] (conv) at (-2.0,0) {Conv1D};
+\node[box, fill=orange!20] (unet) at (1.0,0) {UNet};
+
+% Arrows
+\draw[arrow] (pvf_fc) -- (prepare);
+\draw[arrow] (execute) -- (conv);
+\draw[arrow] (unet) -- (extract);
+
+% Side annotations
+\node[right] at (3.5,3) {\small Native CUDA, SoA layout};
+\node[right] at (3.5,1.5) {\small Memory \& format bridging};
+\node[right] at (3.5,0) {\small Optimized NN Ops};
+
+\end{tikzpicture}
+\end{center}
+
+\textbf{Key principle:} Each layer speaks its native language, translation layer handles all conversions
+\end{frame}
+
+% 10. Current Performance: Standalone
+\begin{frame}{Standalone Performance}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Standalone Performance (RTX 2080 Ti):}
+
+\vspace{0.3em}
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Configuration & Throughput \\
+\midrule
+FC stage only & ~300 kHz \\
+Full hybrid model & ~110 kHz \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.8em}
+\textbf{Translation layer breakdown:}
+\begin{itemize}
+  \item Prepare: ~11\% of layer overhead
+  \item Execute: ~79\% of layer overhead
+  \item Extract: ~10\% of layer overhead
+\end{itemize}
+
+\vspace{0.3em}
+\begin{center}
+\colorbox{red!20}{\parbox{4.5cm}{\centering\textbf{\color{red}PRELIMINARY RESULTS}\\
+\scriptsize These results are preliminary.\\
+We anticipate an \textbf{order of magnitude}\\
+improvement with optimizations.}}
+\end{center}
+\end{column}
+
+\begin{column}{0.48\textwidth}
+\textbf{FC optimizations:}
+\begin{itemize}
+  \item Warp-level reductions
+  \item Per-warp sub-histograms
+  \item Optimized atomic operations
+  \item Currently running on \textbf{CUDA cores}
+\end{itemize}
+
+\vspace{0.5em}
+\textbf{Expected optimizations:}
+\begin{itemize}
+  \item \textbf{32 vs 64 UNet channels:} 4x speedup (quadratic scaling)
+  \item \textbf{FP16 vs FP32:} Additional 2x speedup
+  \item \textbf{Tensor cores:} Future  utilization
+\end{itemize}
+\begin{center}
+\fbox{\parbox{2.5cm}{\centering\scriptsize\textbf{Current Config}\\FP32 + 64 UNet Channels\\(CUDA cores only)}}
+\end{center}
+
+
+\vspace{0.5em}
+\begin{center}
+\begin{tikzpicture}[scale=0.75]
+% Performance bars
+\draw[fill=blue!30] (0,0) rectangle (2.8,0.8);
+\node at (1.4,0.4) {\small FC: 300 kHz};
+
+\draw[fill=orange!30] (0,-1.2) rectangle (2.8,-0.4);
+\node at (1.4,-0.8) {\small Hybrid: 110 kHz};
+
+% Baseline
+\draw[dashed] (0,1) -- (2.8,1);
+\node[right] at (2.9,1) {\tiny Target};
+
+% Optimization arrow
+\draw[->, very thick, blue!70] (1.4,-0.8) -- (2.5,0.2);
+\node[above, blue!70, font=\scriptsize] at (2.2,0.4) {Expected\\optimization};
+\end{tikzpicture}
+\end{center}
+
+
+\end{column}
+\end{columns}
+\end{frame}
+
+% 11. Current Performance: HLT1 Integration  
+\begin{frame}{HLT1 Integration Performance}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Relative Throughput Impact:}
+
+\vspace{0.8em}
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Configuration & Relative Throughput \\
+\midrule
+Baseline HLT1 & 100\% \\
++ FC stage & $\sim$95\% \\
++ Full hybrid & $\sim$25\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.8em}
+\textbf{Current constraints:}
+\begin{itemize}
+  \item CNN stage dominates runtime overhead
+  \item Hardware: A5000 GPU limitations
+  \item Target: maintain $<$5\% regression at scale
+\end{itemize}
+\end{column}
+
+\begin{column}{0.48\textwidth}
+\textbf{Challenge analysis:}
+\begin{itemize}
+  \item Memory bandwidth saturation
+  \item Cache interference with other kernels
+  \item Algorithm consolidation required
+\end{itemize}
+
+\vspace{0.8em}
+\begin{center}
+\begin{tikzpicture}[scale=0.75]
+% Relative throughput bars
+\draw[fill=green!30] (0,1.5) rectangle (3.2,2);
+\node at (1.6,1.75) {\small Baseline: 100\%};
+
+\draw[fill=yellow!30] (0,0.8) rectangle (3.0,1.3);
+\node at (1.5,1.05) {\small + FC: 95\%};
+
+\draw[fill=red!30] (0,0.1) rectangle (1.78,0.6);
+\node at (0.75,0.35) {\small + CNN: 25\%};
+
+% Target line
+\draw[dashed, thick] (2.85,0) -- (2.85,2.2);
+\node[right] at (3.0,1.1) {\tiny Target: 95\%};
+\end{tikzpicture}
+\end{center}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ===== Slide 1: Performance Roadmap (High-Impact Next Steps) =====
+\begin{frame}{Performance Roadmap: High-Impact Next Steps}
+\begin{columns}[T,onlytextwidth]
+% ---------- Left: crisp priorities ----------
+\begin{column}{0.35\textwidth}
+\small
+\textbf{Numerics \& Model}
+\begin{itemize}
+  \item FP16 end-to-end with tight validation
+  \item 32-channel UNet; prune safe paths
+\end{itemize}
+
+\vspace{0.25em}
+\textbf{Memory \& Layout}
+\begin{itemize}
+  \item Keep \([B,C,L]\) contiguous; avoid transposes
+  \item Reuse fixed workspace; coalesced access
+  \item Fuse format-bridging where it removes traffic
+\end{itemize}
+\end{column}
+
+% ---------- Right: impact vs effort visual ----------
+\begin{column}{0.65\textwidth}
+\centering
+\begin{tikzpicture}[x=1.9cm,y=1.3cm]
+  % Axes
+  \draw[->,thick] (0,0) -- (4.2,0) node[right,scale=0.8]{\large \textcolor{red}{Effort}};
+  \draw[->,thick] (0,0) -- (0,3.8) node[above,rotate=360,scale=0.8]{\large \textcolor{red}{Impact}};
+
+  % Grid
+  \foreach \x in {1,2,3} \draw[gray!30] (\x,0) -- (\x,3);
+  \foreach \y in {1,2,3} \draw[gray!30] (0,\y) -- (4,\y);
+
+  % Quadrant labels
+  \node[scale=0.7,gray!60] at (3.5,2.7) {Good bets};
+  \node[scale=0.7,gray!60] at (0.8,0.4) {Low ROI};
+
+  % Points (colored dots with tiny labels)
+  \fill[blue!70]   (1.2,2.6) circle (2.2pt); \node[anchor=west,scale=0.7] at (1.25,2.6) {FP16};
+  \fill[green!70]  (1.1,2.1) circle (2.2pt); \node[anchor=west,scale=0.7] at (1.15,2.1) {32-ch};
+  \fill[orange!80] (1.6,2.3) circle (2.2pt); \node[anchor=west,scale=0.7] at (1.65,2.3) {Fuse layout};
+  \fill[purple!80] (2.2,1.9) circle (2.2pt); \node[anchor=west,scale=0.7] at (2.25,1.9) {SM reduce};
+  \fill[red!70]    (2.8,1.6) circle (2.2pt); \node[anchor=west,scale=0.7] at (2.85,1.6) {Tune kernels};
+
+  % Axes ticks
+  \foreach \x/\t in {1/Low,2/Med,3/High} \node[below,scale=0.7] at (\x,-0.02) {\t};
+  \foreach \y/\t in {1/Low,2/Med,3/High} \node[left,scale=0.7]  at (-0.02,\y) {\t};
+
+  % Callout banner
+  \node[draw,rounded corners,fill=yellow!15,align=center,scale=0.75]
+       at (2.1,3.05) {Target: reduce CNN share of HLT1 budget without physics loss};
+\end{tikzpicture}
+\end{column}
+\end{columns}
+
+\vspace{0.4em}
+\begin{center}
+\fcolorbox{black}{whitei!15}{\parbox{0.72\textwidth}{\centering\bfseries\medium Order-of-magnitude improvement expected}}
+\end{center}
+\end{frame}
+
+
+
+% ===== Slide 2: Abstraction Layer for LHCb ML — Status and Next Steps =====
+\begin{frame}{Abstraction Layer for LHCb ML: Status and Next Steps}
+\begin{columns}[T]
+% ---------- Left: concise, non-redundant messaging ----------
+\begin{column}{0.52\textwidth}
+\small
+
+\begin{block}{What we integrated}
+\begin{itemize}
+  \item CNN + FC run inside the GPU trigger via a small abstraction layer.
+  \item Data stays in Allen buffers; shapes fixed up front; one GPU stream.
+  \item Clear boundary between trigger code and the inference backend.
+\end{itemize}
+\end{block}
+
+\begin{block}{Optimization first}
+\begin{itemize}
+  \item Prioritize PVFinder: mixed precision, leaner network, less data movement.
+  \item Evaluate on the integrated path; keep physics performance while reducing latency.
+\end{itemize}
+\end{block}
+
+\end{column}
+
+% ---------- Right: keep the simple flow diagram ----------
+\begin{column}{0.46\textwidth}
+\small
+\begin{block}{Flow (at a glance)}
+\vspace{0.6em}
+\centering
+\colorbox{blue!10}{\strut\textbf{Allen SoA}}
+\(\Rightarrow\)
+\colorbox{yellow!15}{\strut\textbf{Abstraction Layer}}
+\(\Rightarrow\)
+\colorbox{orange!15}{\strut\textbf{ML Backend}}
+\(\Rightarrow\)
+\colorbox{purple!10}{\strut\textbf{Consumers/Algorithms}}
+\end{block}
+
+\begin{block}{Standardize \& open up (exploration)}
+\begin{itemize}
+  \item Publish a minimal contract for LHCb (shapes, memory ownership, stream rules) with a small adapter API.
+  \item After optimization and review, open-source the layer and add generic backends (e.g., ONNX Runtime).
+\end{itemize}
+\end{block}
+
+
+\end{column}
+\end{columns}
+\end{frame}
+
+
+
+%------------------------ End of the talk ------------------------%
+
+% % Thank you slide
+% \begin{frame}[plain]
+%   \begin{center}
+%     \vspace{1.5cm}
+    
+%     % Main thank you text
+%     {\Huge\bfseries Thank You}
+    
+%     \vspace{1cm}
+    
+%     % Creative question mark design
+%     \begin{tikzpicture}[scale=0.7]
+%       % Question mark circle
+%       \draw[thick, blue!60, fill=blue!10] (0,0) circle (1.5);
+      
+%       % Question mark
+%       \node[font=\fontsize{60}{60}\selectfont, blue!80] at (0,0.1) {?};
+      
+%       % Decorative elements around
+%       \foreach \angle in {0,45,90,135,180,225,270,315} {
+%         \draw[thick, orange!60] (\angle:2) -- (\angle:2.3);
+%       }
+      
+%       % Small dots
+%       \foreach \angle in {22.5,67.5,112.5,157.5,202.5,247.5,292.5,337.5} {
+%         \fill[orange!60] (\angle:2.6) circle (2pt);
+%       }
+%     \end{tikzpicture}
+    
+%     \vspace{0.8cm}
+    
+%     {\Large\textbf{Questions \& Discussion}}
+    
+%     \vspace{0.5cm}
+    
+    
+%   \end{center}
+% \end{frame}
+
+% Backup slide transition
+\begin{frame}[plain]
+  \begin{center}
+    \vspace{2cm}
+    
+    % Creative backup design
+    \begin{tikzpicture}
+      
+      % Main text
+      \node[font=\fontsize{48}{48}\selectfont\bfseries, black!70] at (0,0) {Backup Slides};
+      
+      
+      % Arrow pointing down
+      \draw[->, very thick, gray!50] (0,-2.5) -- (0,-4.2);
+      
+    \end{tikzpicture}
+    
+    \vspace{1cm}
+    
+  \end{center}
+\end{frame}
+
+% Verification slide
+\begin{frame}{Implementation Verification: Chain of Truth}
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners, minimum width=2cm, minimum height=1.2cm, align=center, thick},
+  arrow/.style={->, very thick, >=stealth},
+  check/.style={red!60, fill=red!10},
+  equal/.style={blue!60, font=\large\bfseries}
+]
+
+% Three implementations
+\node[box, fill=orange!20] (pytorch) at (0,2) {
+  \textbf{PyTorch}\\
+  \small Training\\
+  \small Implementation
+};
+
+\node[box, fill=blue!20] (cuda) at (6,2) {
+  \textbf{CUDA}\\
+  \small Standalone\\
+  \small Implementation  
+};
+
+\node[box, fill=green!20] (allen) at (12,2) {
+  \textbf{Allen}\\
+  \small Integrated\\
+  \small Implementation
+};
+
+% Verification arrows and results
+\draw[arrow, check] (pytorch) -- node[above, check] {\checkmark} node[below] {\small Same results} (cuda);
+\draw[arrow, check] (cuda) -- node[above, check] {\checkmark} node[below] {\small Same results} (allen);
+
+% Mathematical equivalence
+\node[equal] at (3,0.5) {A = B};
+\node[equal] at (9,0.5) {B = C};
+\node[equal] at (6,-0.4) {$\therefore$ A = C};
+
+% Data flow indicators
+\node[below] at (3,1.3) {\small Numerical tolerance};
+\node[below] at (9,1.3) {\small Allen data export};
+
+% Legend/explanation
+\node[draw, rounded corners, fill=yellow!10, align=left] at (6,-2.5) {
+  \textbf{Verification Strategy:}\\
+  \small • Port PyTorch $\rightarrow$ CUDA standalone\\
+  \small • Validate with same datasets\\  
+  \small • Export Allen inputs $\rightarrow$ CUDA\\
+  \small • Verify Allen implementation
+};
+
+\end{tikzpicture}
+\end{center}
+
+\end{frame}
+
+
+% Backup A: Abstraction and Guarantees
+\begin{frame}[fragile]{Translation layer: abstraction and guarantees}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{What this layer is}
+\begin{itemize}
+  \item Zero-copy bridge: SoA buffers -> backend tensors.
+  \item Deterministic: fixed shapes, fixed workspace, one stream.
+  \item No runtime allocation, no device/global syncs.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{lstlisting}
+# Pseudocode API (abstract)
+type TLSpec    = {batch, channels, length,
+                  layout_in, layout_out}
+type Stream    = opaque
+type Workspace = {ptr, bytes}
+type View      = {ptr, shape, strides}
+type Handle    = opaque
+
+fn TL.init(spec:TLSpec, s:Stream, ws:Workspace) -> TL
+fn TL.execute(tl:TL, in:View, out:View, weights:Handle) -> Status
+\end{lstlisting}
+\end{column}
+\end{columns}
+\end{frame}
+
+% Backup B: One-time initialization (freeze-time)
+\begin{frame}[fragile]{Translation layer: initialization (freeze-time)}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Lifecycle, part 1}
+\begin{itemize}
+  \item Validate spec; record shapes and strides.
+  \item Bind stream and workspace; freeze algorithm choice.
+  \item Precompute descriptor state; nothing dynamic later.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{lstlisting}
+# called once at setup
+spec = {batch:B, channels:C, length:L,
+        layout_in:  "SoA->[B,C,L]",
+        layout_out: "[B,1,L]"}
+ws   = {ptr:pool_ptr, bytes:limit}
+tl   = TL.init(spec, stream, ws)
+
+# freeze internal mappings/algo ids
+assert tl.fixed_shapes()
+assert tl.workspace.bytes >= tl.required_ws()
+\end{lstlisting}
+\end{column}
+\end{columns}
+\end{frame}
+
+% Backup C: Per-event usage (single stream)
+\begin{frame}[fragile]{Translation layer: per-event usage (single stream)}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Lifecycle, part 2}
+\begin{itemize}
+  \item Producer writes input in agreed layout (no copies).
+  \item Execute on the same stream; output is already consumable.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{lstlisting}
+# per event on the same stream
+in_view  = {ptr:x_ptr, shape:[B,C,L], strides:sx}
+out_view = {ptr:y_ptr, shape:[B,1,L], strides:sy}
+
+ok = TL.execute(tl, in_view, out_view, weights_handle)
+if not ok: bypass_and_continue()
+
+# downstream reads out_view directly
+consume(out_view)
+\end{lstlisting}
+\end{column}
+\end{columns}
+\end{frame}
+
+% Backup D: Translation layer - cuDNN adapter (tight)
+\begin{frame}[fragile]{Translation layer: cuDNN adapter}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Bridge}
+\begin{itemize}
+  \item TL calls a backend interface.
+  \item cuDNN implements it (1D as 2D, H=1).
+  \item Fixed shapes: B=40, L=100, C in \{32,64\}.
+  \item No allocs; single stream; fixed workspace.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{lstlisting}
+# Backend interface
+trait TLBackend {
+  fn required_ws() -> Bytes
+  fn bind(in_view, out_view) -> Bool
+  fn forward(stream, ws, weights) -> Status
+}
+
+# Init (once)
+tl.backend = Cudnn.make(spec)
+tl.ws      = {ptr:pool_ptr, bytes:limit}
+tl.stream  = allen_stream
+
+# TL.execute(): binds + workspace check + forward
+fn TL.execute(tl, in_view, out_view, weights):
+  if !tl.backend.bind(in_view, out_view): return BYPASS
+  if tl.backend.required_ws() > tl.ws.bytes: return BYPASS
+  return tl.backend.forward(tl.stream, tl.ws, weights)
+\end{lstlisting}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+
+\end{document}
